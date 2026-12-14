@@ -588,7 +588,7 @@ def reconstruct(phantom, dx_cm, cfg=None, geom=None, snapshot_iters=None):
             cfg["eps"] = calibrate_eps(clean, i0, R_single, info["nrays"], crng,
                                        factor=cfg.get("eps_factor", 1.1))
             print(f"  eps calibrated to noise: {cfg['eps']:.6g}")
-        elif mode == "noise_per_band":
+        elif mode in ("noise_per_band", "noise_flat"):
             # Same stream and same draw offsets as the 2D solver, so the two
             # implement one rule rather than two that differ by an offset.
             crng = np.random.default_rng(
@@ -602,12 +602,24 @@ def reconstruct(phantom, dx_cm, cfg=None, geom=None, snapshot_iters=None):
             cfg["eps"] = ball["single"]
             cfg["eps_hi_ratio"] = ball["hi"] / ball["single"]
             cfg["eps_lo_ratio"] = ball["lo"] / ball["single"]
-            noise_info.update(eps_hi=ball["hi"], eps_lo=ball["lo"],
+            if mode == "noise_flat":
+                # The flat control; see reconstruction.py. In 3D the detector
+                # is two-dimensional, so the single-channel radius is ~80x the
+                # low band's own noise rather than ~20x, and the low
+                # constraint is even further from active.
+                cfg["eps_hi_ratio"] = cfg["eps_lo_ratio"] = 1.0
+            # Record what the arms were ACTUALLY held to, not what the rule
+            # would have given: under the flat control these differ.
+            noise_info.update(eps_hi=cfg["eps_hi_ratio"] * ball["single"],
+                              eps_lo=cfg["eps_lo_ratio"] * ball["single"],
                               eps_cal_draws=cfg.get("eps_cal_draws", 20),
                               eps_cal_k=cfg.get("eps_cal_k", 4.0))
-            print(f"  eps per-band ({cfg.get('eps_cal_draws', 20)} draws, "
+            print(f"  eps "
+                  f"{'flat, single-channel radius on both bands' if mode == 'noise_flat' else 'per-band'}"
+                  f" ({cfg.get('eps_cal_draws', 20)} draws, "
                   f"k={cfg.get('eps_cal_k', 4.0)}): single={ball['single']:.6g} "
-                  f"hi={ball['hi']:.6g} lo={ball['lo']:.6g} "
+                  f"hi={cfg['eps_hi_ratio'] * ball['single']:.6g} "
+                  f"lo={cfg['eps_lo_ratio'] * ball['single']:.6g} "
                   f"(lo/single={cfg['eps_lo_ratio']:.5f})")
         noise_info["eps"] = cfg["eps"]
     else:

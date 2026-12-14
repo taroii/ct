@@ -36,6 +36,10 @@ STORE2D = RESULTS / "2d_noise_stats"
 STORE3D = RESULTS / "3d_noise_stats"
 
 EPS_MODE = "noise_per_band"
+# The flat-tolerance control: the same split with BOTH bands held to the
+# single-channel radius. Separates the per-band tolerance rule from the split.
+FLAT_MODE = "noise_flat"
+STOREBAND = RESULTS / "2d_band_resolved"
 HERO_S = 4.0
 # The control: the same two-channel split with no amplification. It isolates
 # the step-up from the split, because s=1 and s=4 solve the identical problem
@@ -202,7 +206,7 @@ def tab_rmse(it=500):
     tex = "\n".join(L)
     # Built as one string rather than squeezed afterwards: a blanket
     # whitespace collapse over the whole table also eats the column padding.
-    note = (r"The 3D row is the DBT geometry of Section~\ref{sec:experiments}."
+    note = (r"The 3D row is the DBT geometry of Section~\ref{sec:setup}."
             if single3 is not None else
             r"\textbf{Provisional:} the noiseless 3D run has not been "
             r"completed, so that row is absent.")
@@ -371,7 +375,7 @@ def tab_noise(early=500, late=None):
     if ns:
         print(f"  realizations per row: {ns}")
     d3 = "" if norow3d else (r"The 3D row is the DBT geometry of "
-                             r"Section~\ref{sec:experiments}. ")
+                             r"Section~\ref{sec:setup}. ")
     return tex.replace("WINLINE", note).replace("D3LINE", d3)
 
 
@@ -443,6 +447,176 @@ def tab_oracle():
     return "\n".join(L)
 
 
+def _turn(runs, late):
+    """Median turnaround iteration and median rise from it, for the two arm.
+
+    Semiconvergence is the whole point of the control: if the flat arm turns
+    early like single-channel, the per-band rule is what postpones it. Taken
+    per realization and then reduced, not from the median trace, so the
+    reported turnaround is one a single run actually had.
+    """
+    its, rises = [], []
+    for r in runs:
+        t = r["ierrs_two"][:late]
+        j = int(np.argmin(t))
+        its.append(j + 1)
+        rises.append(100.0 * (t[-1] - t[j]) / t[j])
+    return float(np.median(its)), float(np.median(rises))
+
+
+def _band_at(phantom, s, eps_mode, itermax, it):
+    """Median per-band projection-domain error at one iteration.
+
+    Returns (lo_single, hi_single, lo_two, hi_two) or None. The band store
+    holds curves on a snapshot grid rather than every iteration, so the
+    nearest snapshot is used and its index returned for the caller to quote.
+    """
+    runs = []
+    for jp in sorted(STOREBAND.glob("*.json")):
+        if jp.name.startswith("._"):
+            continue
+        try:
+            c = json.loads(jp.read_text())["config"]
+        except Exception:
+            continue
+        if not (c.get("phantom") == phantom and c.get("noisy")
+                and c.get("s") == s and c.get("eps_mode") == eps_mode
+                and c.get("itermax") == itermax):
+            continue
+        with np.load(jp.with_suffix(".npz")) as d:
+            runs.append({k: np.asarray(d[k], float) for k in
+                         ("iters_single", "lo_single", "hi_single",
+                          "lo_two", "hi_two")})
+    if not runs:
+        return None
+    grid = runs[0]["iters_single"]
+    j = int(np.argmin(np.abs(grid - it)))
+    med = lambda key: float(np.median([r[key][j] for r in runs]))
+    return (int(grid[j]), len(runs), med("lo_single"), med("hi_single"),
+            med("lo_two"), med("hi_two"))
+
+
+def tab_flat(early=500, late=None):
+    """The flat-tolerance control beside the per-band arm.
+
+    Four arms per row: single-channel, the split with a flat tolerance at
+    s=1 and s=4, and the per-band split at s=1. The single-channel column is
+    taken from the per-band runs and CHECKED against every other set: the
+    single arm is held to eps_single under both rules, so if those traces ever
+    disagree the sets are not the same realizations and nothing below is
+    paired. That check is the reason this table is generated rather than
+    assembled by hand.
+    """
+    late = ITERMAX_2D if late is None else late
+    iters = (early, late)
+    rows, prose, missing, partial = [], [], [], []
+    spec = [(LABEL[p], STORE2D, ITERMAX_2D, dict(phantom=p)) for p in ORDER]
+    spec.append(("3D DBT", STORE3D, ITERMAX_3D, {}))
+    for lab, store, itermax, match in spec:
+        base = _load_seeded(store, s=HERO_S, itermax=itermax,
+                            eps_mode=EPS_MODE, **match)
+        sets = {k: _load_seeded(store, s=sc, itermax=itermax, eps_mode=em,
+                                **match)
+                for k, (sc, em) in (("flat1", (CTRL_S, FLAT_MODE)),
+                                    ("band1", (CTRL_S, EPS_MODE)),
+                                    ("flat4", (HERO_S, FLAT_MODE)))}
+        if not base or not sets["flat1"]:
+            missing.append(lab)
+            continue
+        have = [v for v in sets.values() if v]
+        seeds = sorted(set(base).intersection(*[set(v) for v in have]))
+        if not seeds:
+            missing.append(lab)
+            continue
+        for k, v in sets.items():
+            if not v:
+                continue
+            d = max(float(np.abs(base[q]["ierrs_single"][:min(itermax, late)]
+                                 - v[q]["ierrs_single"][:min(itermax, late)]
+                                 ).max()) for q in seeds)
+            if d > 1e-9:
+                print(f"  WARNING: {lab} single-channel trace differs between "
+                      f"the per-band s=4 runs and {k} (max |diff| {d:.3g}); "
+                      f"these are not the same realizations")
+        cells = []
+        for it in iters:
+            cells.append(float(np.mean([base[q]["ierrs_single"][it - 1]
+                                        for q in seeds])))
+            for k in ("flat1", "band1", "flat4"):
+                v = sets[k]
+                cells.append(float(np.mean([v[q]["ierrs_two"][it - 1]
+                                            for q in seeds])) if v else None)
+        gaps = [k for k in ("flat1", "band1", "flat4") if not sets[k]]
+        if gaps:
+            # A "--" cell is a provisional table, not a formatting choice.
+            partial.append(f"{lab} ({', '.join(gaps)})")
+        rows.append(f"{lab:<13}& " + " & ".join(f"${_rm(c)}$" for c in cells)
+                    + r"\\")
+        ti, ri = _turn([sets["flat1"][q] for q in seeds], late)
+        prose.append(f"  {lab:<13} n={len(seeds):<3} shared-eps s=1 turns at "
+                     f"median iteration {ti:.0f}, then rises {ri:+.1f}% by "
+                     f"{late}")
+    if not rows:
+        print("  (tab_flat: no flat-tolerance runs yet -- "
+              "bash scripts/flat_control.sh)")
+        return ""
+    cap = (r"\caption{How much residual each channel may leave. Image RMSE "
+           r"($\times10^{-2}$) at iterations $%d$ and $%d$, paired over the "
+           r"same realizations. Every arm here is the same two-channel method "
+           r"with the same filters, the same $\tau$ and $\sigma_{\mathrm{hi}}$, "
+           r"the same relaxation and the same budget; the arms differ only in "
+           r"the radius of each channel's residual ball. \emph{Per-band} sizes "
+           r"each channel's radius to the noise that channel sees "
+           r"\eqref{eq:perband-eps}, which puts the low channel's radius at "
+           r"about $\varepsilon/14$ in 2D and $\varepsilon/56$ in 3D. "
+           r"\emph{Shared} gives both channels the single-channel radius "
+           r"$\varepsilon$, so the low channel is held to the ball the "
+           r"baseline uses for its whole residual and its constraint is "
+           r"effectively inactive. The high channel's radius is within $1\%%$ "
+           r"of $\varepsilon$ under both rules, so the two rules differ almost "
+           r"entirely in the low channel. The single-channel column is common "
+           r"to all four arms, which is held to $\varepsilon$ either way.}"
+           % iters)
+    L = [r"\begin{table}[t]", r"\centering", cap, r"\label{tab:flat}",
+         r"\begin{tabular}{lrrrrrrrr}", r"\toprule",
+         rf" & \multicolumn{{4}}{{c}}{{Iteration ${iters[0]}$}} & "
+         rf"\multicolumn{{4}}{{c}}{{Iteration ${iters[1]}$}}\\",
+         r"\cmidrule(lr){2-5}\cmidrule(lr){6-9}",
+         r"Phantom & Single & Shared $\varepsilon$ & Per-band $\varepsilon$"
+         r" & Shared $\varepsilon$ & Single & Shared $\varepsilon$"
+         r" & Per-band $\varepsilon$ & Shared $\varepsilon$\\",
+         r" & & $s{=}1$ & $s{=}1$ & $s{=}4$ & & $s{=}1$ & $s{=}1$ & $s{=}4$\\",
+         r"\midrule"]
+    L += rows[:5] + ([r"\midrule"] + rows[5:] if len(rows) > 5 else [])
+    L += [r"\bottomrule", r"\end{tabular}", r"\end{table}"]
+    flags = []
+    if missing:
+        flags.append("the flat-tolerance arm has not been run for "
+                     + ", ".join(missing) + ".")
+    if partial:
+        flags.append("these arms are still incomplete: "
+                     + "; ".join(partial).replace("flat4",
+                       r"shared $\varepsilon$, $s=4$") + ".")
+    if flags:
+        L[2] = L[2].rstrip("}") + r" \textbf{Provisional:} " \
+            + " ".join(flags) + "}"
+        for f in flags:
+            print(f"  (tab_flat: {f})")
+    print("\n".join(prose))
+    b = _band_at("breast", CTRL_S, FLAT_MODE, ITERMAX_2D, ITERMAX_2D)
+    bb = _band_at("breast", CTRL_S, EPS_MODE, ITERMAX_2D, ITERMAX_2D)
+    for tag, v in (("flat s=1", b), ("per-band s=1", bb)):
+        if v is None:
+            print(f"  (breast band-resolved, {tag}: not run at "
+                  f"itermax={ITERMAX_2D})")
+        else:
+            it, n, los, his, lot, hit = v
+            print(f"  breast band-resolved @{it} ({tag}, n={n}): "
+                  f"single lo={los:.4f} hi={his:.4f} | "
+                  f"two lo={lot:.4f} hi={hit:.4f}")
+    return "\n".join(L)
+
+
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -457,7 +631,8 @@ def main():
 
     OUT.mkdir(parents=True, exist_ok=True)
     for name, fn in (("stability", tab_stability), ("rmse", tab_rmse),
-                     ("noise", tab_noise), ("oracle", tab_oracle)):
+                     ("noise", tab_noise), ("oracle", tab_oracle),
+                     ("flat", tab_flat)):
         tex = fn()
         if not tex:
             print(f"  (tab_{name}: nothing to emit -- skipped)")

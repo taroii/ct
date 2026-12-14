@@ -244,14 +244,25 @@ PHANTOMS = {
     "head": lambda: _ct2_phantom("head"),
     "jaw": lambda: _ct2_phantom("jaw"),
     "defrise": lambda: _ct2_phantom("defrise"),
+    # Orientation study, not part of the reported set: the Defrise plates
+    # turned into the scan's unmeasured direction. See phantoms2d.ROTATIONS.
+    "defrise_rot90": lambda: _ct2_phantom("defrise_rot90"),
 }
+
+# The phantoms the manuscript reports. `--phantom all` means THESE, here and
+# in every other driver, not "every key in PHANTOMS". Variants are added to
+# the registry so they can be selected by name; letting them into `all` would
+# quietly change what every existing script and shell history line runs, and
+# the cost of that mistake is measured in hours of solver time.
+PAPER_PHANTOMS = ["breast", "shepp_logan", "head", "jaw", "defrise"]
+assert set(PAPER_PHANTOMS) <= set(PHANTOMS)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--phantom", choices=list(PHANTOMS) + ["all"], default="all")
     args = ap.parse_args()
-    names = list(PHANTOMS) if args.phantom == "all" else [args.phantom]
+    names = list(PAPER_PHANTOMS) if args.phantom == "all" else [args.phantom]
     for name in names:
         print(f"\n########## {name} ##########")
         res = run_phantom(name, PHANTOMS[name]())

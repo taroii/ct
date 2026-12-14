@@ -496,7 +496,7 @@ def run_reconstruction_for_mfact(mfact, snapshot_iters=None,
             eps = eps_factor*rn/sqrt(nrays)
             eps_hi, eps_lo = eps, 1.25*eps
             print(f"  eps calibrated to noise: {eps:.6g}")
-        elif eps_mode == 'noise_per_band':
+        elif eps_mode in ('noise_per_band', 'noise_flat'):
             crng = np.random.default_rng(
                 (int(noise_seed)*40_503 + 777) % (2**63))
             # Each constraint gets a ball sized by the noise IT sees, not by
@@ -540,9 +540,20 @@ def run_reconstruction_for_mfact(mfact, snapshot_iters=None,
             # question a reader can ask about a derived constant -- whether the
             # result depends on landing exactly on it.
             eps_lo = eps_lo * float(eps_lo_mult)
-            print(f"  eps per-band ({eps_cal_draws} draws, k={eps_cal_k}): "
-                  f"single={eps:.6g} hi={eps_hi:.6g} lo={eps_lo:.6g} "
-                  f"(lo/single={eps_lo/eps:.5f})")
+            if eps_mode == 'noise_flat':
+                # The flat control. Same split, same filters, same steps, same
+                # budget; the ONLY change is that both bands are held to the
+                # single-channel radius instead of each band's own. Ramp-
+                # filtered noise is ~99.5% high-band, so that radius is ~20x
+                # the low band's own noise in 2D and the low constraint is
+                # effectively inactive. Whatever the split is worth without
+                # the per-band rule, it is worth here.
+                eps_hi = eps_lo = eps
+            _eps_label = ('flat, single-channel radius on both bands'
+                          if eps_mode == 'noise_flat' else 'per-band')
+            print(f"  eps {_eps_label} ({eps_cal_draws} draws, "
+                  f"k={eps_cal_k}): single={eps:.6g} hi={eps_hi:.6g} "
+                  f"lo={eps_lo:.6g} (lo/single={eps_lo/eps:.5f})")
         noise_stats['eps'] = eps
         # Persist what the arms were actually held to. Under per-band these
         # differ per band and are the numbers the whole comparison turns on, so

@@ -36,12 +36,14 @@ import stability as sd            # noqa: E402  geometry + filters
 # The authoritative phantom registry, so this cannot drift from what the
 # convergence and noise runs actually reconstructed. "breast" is built inside
 # the solver and registers as None, so it comes from the noise-stats mirror.
-from convergence2d import PHANTOMS as _REG   # noqa: E402
+from convergence2d import (PHANTOMS as _REG,        # noqa: E402
+                          PAPER_PHANTOMS as _PAPER)
 from noise2d import _breast_phantom    # noqa: E402
 
 from paths import TAB                                     # noqa: E402
 
 PHANTOMS = list(_REG)
+PAPER = list(_PAPER)
 
 
 def build(name: str) -> np.ndarray:
@@ -73,7 +75,7 @@ def main():
     ap.add_argument("--phantom", default="all")
     args = ap.parse_args()
 
-    names = PHANTOMS if args.phantom == "all" else [args.phantom]
+    names = list(PAPER) if args.phantom == "all" else [args.phantom]
     TAB.mkdir(parents=True, exist_ok=True)
 
     rows = []
@@ -98,13 +100,19 @@ def main():
               "level, the tolerance, or the step sizes. With only five "
               "phantoms it can support a mechanism-consistent reading, not a "
               "fitted relationship."]
-    p = TAB / "band_energy.md"
+    # A run over anything other than the reported set writes its own files.
+    # Without this, `--phantom defrise_rot90` would replace the five-row table
+    # the manuscript cites with a single row, and the stored arrays it was
+    # built from give no hint that it happened.
+    tag = "" if [n for n, _ in rows] == PAPER else "_" + "+".join(
+        n for n, _ in rows)
+    p = TAB / f"band_energy{tag}.md"
     p.write_text("\n".join(L) + "\n")
     print(f"saved {p}")
 
     # The same numbers as data. The .md above is for a human to read; figures
     # read this, so reformatting the report cannot move a plotted point.
-    q = TAB / "band_energy.json"
+    q = TAB / f"band_energy{tag}.json"
     q.write_text(json.dumps({name: {k: float(v) for k, v in b.items()}
                              for name, b in rows}, indent=1) + "\n")
     print(f"saved {q}")

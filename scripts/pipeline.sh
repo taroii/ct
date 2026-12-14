@@ -27,6 +27,8 @@
 #   ITERMAX3D=2000   iteration budget for the 3D statistics stage
 #   REPS3D=10        Poisson noise realizations for the 3D statistics stage
 #   PY=python        interpreter
+#   THREADS=8        cap on numba/BLAS threads (shared machine)
+#   NICE=10          scheduling priority offset
 #   SKIP_SLOW=1      skip the 3D seed and sigma_lo sweeps (itermax 300). They
 #                    probe step-size sensitivity and are not read by any table.
 #   DOWN3D=4         3D downsample factor, checked by the preflight
@@ -64,6 +66,20 @@ SKIP_SLOW="${SKIP_SLOW:-0}"
 # figs/ and tables/ are gitignored, so a fresh clone has neither.
 mkdir -p logs out/figs out/tables results figures
 
+# Compute courtesy. This is a shared workstation, and left alone numba spreads
+# over every core: the 2D stages measured 2302% CPU on a 24-core box, which is
+# full saturation and makes the machine unpleasant for anyone else on it.
+# THREADS caps the thread pools and NICE deprioritizes the whole job, so other
+# users' work preempts ours rather than queueing behind it. Lower is politer
+# and slower; the 3D stages are GPU-bound and barely notice. These must be
+# exported BEFORE python starts -- numba reads NUMBA_NUM_THREADS at import and
+# ignores it afterwards.
+THREADS="${THREADS:-8}"
+NICE="${NICE:-10}"
+export NUMBA_NUM_THREADS="$THREADS"
+export OMP_NUM_THREADS="$THREADS"
+export MKL_NUM_THREADS="$THREADS"
+export OPENBLAS_NUM_THREADS="$THREADS"
 START=$(date +%s)
 FAILED=()
 declare -a TIMINGS=()        # assigned, not just declared: `declare -a X`
@@ -89,7 +105,7 @@ stage() {
     t0=$(date +%s)
     # PIPESTATUS, not $?: $? is tee's exit status, which is 0 even when the
     # stage it is logging has died.
-    "$@" 2>&1 | tee "$log"
+    nice -n "$NICE" "$@" 2>&1 | tee "$log"
     rc=${PIPESTATUS[0]}
     t1=$(date +%s)
     if [[ $rc -eq 0 ]]; then

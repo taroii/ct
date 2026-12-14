@@ -44,10 +44,11 @@ BACKS = {
     "3d_noise_stats": "tab:noise (3D row), tab:oracle (3D row), fig:dbt",
     "2d_tolerance_sensitivity": "fig:mechanism(a)",
     "2d_band_resolved": "fig:bandresolved",
-    "2d_convergence": "tab:rmse (noiseless; no realization applies)",
+    "2d_convergence": "tab:rmse (2D rows; noiseless, no realization applies)",
+    "3d_convergence": "tab:rmse (3D row; noiseless, no realization applies)",
 }
 DETERMINISTIC = [
-    ("tab:stability, fig:bandsplit", "operator eigenvalues; no noise model"),
+    ("tab:stability", "operator eigenvalues; no noise model"),
     ("tab:rmse", "noiseless data; no realization to average over"),
 ]
 # Stochastic, but recomputed rather than stored, so this script cannot count
@@ -77,8 +78,14 @@ def counts(store, deterministic, variants):
         if c.get("noise_seed") is None:
             deterministic[store].add(c.get("phantom"))
             continue
+        # The step scale is part of the identity of a sample, not a detail:
+        # the s=1 control and the s=4 arm are different configurations run over
+        # the same seeds. Leaving it out collapsed them into one key, which
+        # both raised a spurious "2 config variants" note on every phantom and
+        # made n ambiguous -- the union of two arms' seeds reads as one arm's
+        # sample, so 30 paired seeds and a 30/10 split report identically.
         key = (c.get("phantom"), c.get("eps_mode"), c.get("itermax"),
-               c.get("eps_lo_mult"))
+               c.get("eps_lo_mult"), c.get("s"))
         # Count DISTINCT noise seeds, not manifests: two runs of the same
         # realization are one realization, and counting files would turn a
         # duplicated run into a larger n.
@@ -122,12 +129,22 @@ def main():
         print(f"\n=== {store}\n    backs: {backs}")
         c = counts(store, deterministic, variants)
         if not c:
-            print("    (no runs)")
+            # Not the same as empty: a noiseless store's runs all land in
+            # `deterministic`, and reporting that as "(no runs)" denies the
+            # existence of the runs a table is actually built on.
+            det = sorted(deterministic.get(store, ()))
+            if det:
+                for ph in det:
+                    print(f"    phantom={ph} noiseless  (deterministic; no "
+                          f"realization applies)")
+            else:
+                print("    (no runs)")
             continue
         for key in sorted(c, key=str):
-            ph, mode, it, mult = key
+            ph, mode, it, mult, sc = key
             n = len(c[key])
             tag = "" if mult is None else f" lo_mult={mult:g}"
+            tag += "" if sc is None else f" s={sc:g}"
             used = it in cited.get(store, set())
             if not used:
                 skipped += 1

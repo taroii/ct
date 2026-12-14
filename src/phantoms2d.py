@@ -9,6 +9,9 @@ eps regime match the breast paper run (same trick as the Shepp-Logan slide):
     jaw      axial   (x,y) at z=5.5       dental arch, teeth, gold crowns (HF/metal)
     defrise  coronal (x,z) at y=0         stacked disks -- directional LF stress
 
+Rotated variants are registered in ROTATIONS below; defrise_rot90 turns the
+disk stack into the scan's unmeasured direction.
+
 The slice fills a square window sized so the object sits inside the circular
 FOV; the pipeline applies its own r=5 cm mask. Use --preview to dump intro
 PNGs and sanity-check framing before running reconstructions.
@@ -79,7 +82,54 @@ CONFIG = {
 }
 
 
+# Rotated variants, named "<base>_rot<degrees>".
+#
+# A turn in the image plane is NOT a symmetry of this geometry. The 50-degree
+# arc sits on the +x axis, so the rays run roughly along x and, by the Fourier
+# slice theorem, the scan measures frequencies along the orthogonal direction
+# and leaves the wedge around k_x unmeasured. Array axis 0 is x and axis 1 is
+# the in-arc direction; applying X^T X to a point source spreads it over 5
+# pixels along axis 0 and 1 pixel along axis 1, which is that asymmetry made
+# visible. Which way an object's structure points therefore decides how much
+# of it the data constrain, and a rotated phantom is a genuinely different
+# experiment rather than a relabelling of the same one.
+#
+# Defrise is where this is sharpest. Its plates stack along axis 1, the
+# measured direction, so the published Defrise is the FAVOURABLE orientation.
+# defrise_rot90 stacks them along axis 0 instead, which is the classic hard
+# case for limited-angle data: the plate edges are exactly the structure the
+# missing wedge removes.
+#
+# np.rot90 is an exact 90-degree turn here (the slices are square) and the
+# support stays inside the reconstruction circle, so nothing is clipped --
+# load_2d_phantom checks the second of those rather than trusting it.
+ROTATIONS = {"defrise_rot90": ("defrise", 1)}
+
+
+def _assert_inside_fov(name, sl):
+    """A rotated object that pokes out of the reconstruction circle would be
+    partly masked away, and the comparison against the unrotated phantom
+    would then be against a different object as well as a different
+    orientation. Cheap to check, silent and confusing to miss."""
+    nz = np.argwhere(sl > 0.0)
+    if not len(nz):
+        return
+    c = (np.array(sl.shape) - 1) / 2.0
+    r = float(np.hypot(*(nz - c).T).max())
+    if r > min(sl.shape) / 2.0:
+        raise ValueError(
+            f"{name}: support reaches {r:.1f} px from centre, outside the "
+            f"{min(sl.shape) / 2.0:.0f} px reconstruction circle")
+
+
 def load_2d_phantom(name):
+    if name in ROTATIONS:
+        base, k = ROTATIONS[name]
+        # ascontiguousarray: np.rot90 hands back a reversed-stride view, and
+        # the jitted projector indexes the image element by element.
+        sl = np.ascontiguousarray(np.rot90(load_2d_phantom(base), k))
+        _assert_inside_fov(name, sl)
+        return sl
     plane, (cx, cy, cz), W, cap = CONFIG[name]
     ph = _load_builder(name)
     thin = W * 0.012                      # slab thickness, a few voxels
@@ -109,10 +159,14 @@ def main():
     import matplotlib.pyplot as plt
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--names", nargs="*", default=["head", "jaw", "defrise"])
+    ap.add_argument("--names", nargs="*",
+                    default=["head", "jaw", "defrise", "defrise_rot90"])
     args = ap.parse_args()
 
-    out = Path(__file__).resolve().parent / "figs"
+    # paths.FIG, not src/figs: every other module writes its figures to
+    # out/figs, and a preview that lands somewhere else is a preview nobody
+    # finds.
+    from paths import FIG as out
     out.mkdir(parents=True, exist_ok=True)
     n = len(args.names)
     fig, axes = plt.subplots(1, n, figsize=(3.2 * n, 3.4))
@@ -130,7 +184,11 @@ def main():
         ax.set_title(name, fontsize=11)
         ax.set_xticks([]); ax.set_yticks([])
     fig.tight_layout()
-    p = out / "phantoms_2d_preview.png"
+    # Tagged by the names drawn. The fixed filename meant a two-phantom
+    # preview replaced the full one, with nothing in the image to say so.
+    tag = "" if args.names == ap.get_default("names") else \
+        "_" + "+".join(args.names)
+    p = out / f"phantoms_2d_preview{tag}.png"
     fig.savefig(p, dpi=160, bbox_inches="tight")
     print(f"saved {p}")
 

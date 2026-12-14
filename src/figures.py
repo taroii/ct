@@ -25,7 +25,6 @@ recomputed, so these cannot disagree with the numbers they illustrate.
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 from collections import defaultdict
 import sys
@@ -58,13 +57,20 @@ HERO_S = 4.0
 HEADLINE_2D = 2000
 
 
-def load_noise(eps_mode="noise_per_band", itermax=HEADLINE_2D):
+def load_noise(eps_mode="noise_per_band", itermax=HEADLINE_2D, s=HERO_S):
     """Per-phantom stacks of RMSE traces for both arms, one config only.
 
     itermax is matched as strictly as eps_mode. Runs at a different budget are
     a different experiment: pooling them changes n and every statistic drawn
     from the stack, and the traces have different lengths, so the vstack below
     would either fail or -- if the budgets ever coincided -- quietly lie.
+
+    The step scale is matched for the same reason, and matching it is not
+    optional: once the s=1 control exists, every phantom holds two
+    configurations with the SAME realization count, so the "most realizations"
+    tie-break below cannot separate them and falls back to whichever config
+    hash sorts first. That silently drew the control on three of five phantoms
+    under a legend reading s=4.
     """
     # Group by the WHOLE config, not just the two fields named above. The
     # store accumulates configurations across months -- the breast phantom
@@ -79,7 +85,8 @@ def load_noise(eps_mode="noise_per_band", itermax=HEADLINE_2D):
         if jp.name.startswith("._"):
             continue
         c = json.loads(jp.read_text())["config"]
-        if c.get("eps_mode") != eps_mode or c.get("itermax") != itermax:
+        if (c.get("eps_mode") != eps_mode or c.get("itermax") != itermax
+                or c.get("s") != s):
             continue
         sig = tuple(sorted((k, repr(v)) for k, v in c.items()
                            if k != "noise_seed"))
@@ -110,9 +117,14 @@ def load_noise(eps_mode="noise_per_band", itermax=HEADLINE_2D):
             for ph, (_, _, g) in best.items()}
 
 
+# The manuscript's noise and noiseless figures show these four. Defrise stays in
+# the tables, where the five-phantom statistics are reported.
+FIGURE_ORDER = ["breast", "head", "shepp_logan", "jaw"]
+
+
 def fig_noise_grid(eps_mode="noise_per_band", itermax=HEADLINE_2D):
     data = load_noise(eps_mode, itermax)
-    names = [n for n in ORDER if n in data]
+    names = [n for n in FIGURE_ORDER if n in data]
     if not names:
         print("  noise_grid: no runs for this mode -- skipped")
         return
@@ -130,11 +142,6 @@ def fig_noise_grid(eps_mode="noise_per_band", itermax=HEADLINE_2D):
             ax.fill_between(it, np.percentile(d[arm], 25, axis=0),
                             np.percentile(d[arm], 75, axis=0),
                             color=colour, alpha=0.18, lw=0)
-        # Mark where single-channel turns around -- the semiconvergence claim.
-        med = np.median(d["single"], axis=0)
-        j = int(np.argmin(med[9:])) + 9
-        if j < len(med) - 1:
-            ax.plot([it[j]], [med[j]], "v", color=SINGLE_C, ms=5)
         ax.set_title(LABEL[name], fontsize=9)
         ax.grid(True, alpha=0.3, which="both")
         ax.set_xlabel("Iteration", fontsize=8)
@@ -145,6 +152,43 @@ def fig_noise_grid(eps_mode="noise_per_band", itermax=HEADLINE_2D):
     fig.suptitle("Image RMSE vs iteration under Poisson noise", fontsize=9)
     fig.tight_layout()
     p = FIG / "noise_grid.png"
+    fig.savefig(p, dpi=170, bbox_inches="tight"); plt.close(fig)
+    print(f"  saved {p}")
+
+
+# --------------------------------------------------------------------------
+def fig_noiseless_convergence(phantom="breast", itermax=2000):
+    """Noiseless image RMSE against iteration, both arms, log-log.
+
+    Cache-only: reads the noiseless runs galleries.py stored. Log-log because
+    the error falls across decades and a linear axis would show only the first
+    few hundred iterations. The budgets on the ladder figure are marked.
+    """
+    from galleries import _load, RESULTS as _R                  # noqa: E402
+    import numpy as _np
+    d = _load(phantom, 1000, "noiseless", itermax)
+    if d is None:
+        print(f"  noiseless_convergence: no cache for {phantom} "
+              f"it{itermax} -- python src/galleries.py --noiseless "
+              f"--itermax {itermax} --phantoms {phantom}")
+        return
+    s, t = _np.asarray(d["ierrs_single"]), _np.asarray(d["ierrs_two"])
+    it = _np.arange(1, len(s) + 1)
+    fig, ax = plt.subplots(figsize=(4.6, 3.4))
+    ax.loglog(it, s, "-", color=SINGLE_C, lw=1.7, label="single-channel")
+    ax.loglog(it, t, "-", color=TWO_C, lw=1.7,
+              label=f"two-channel ($s={HERO_S:g}$)")
+    for k in (100, 200, 500, 1000, 2000):
+        if k <= len(s):
+            ax.axvline(k, color="0.75", lw=0.8, zorder=0)
+    ax.set_xlabel("Iteration", fontsize=8)
+    ax.set_ylabel("Image RMSE", fontsize=8)
+    ax.tick_params(labelsize=7)
+    ax.grid(True, alpha=0.3, which="both")
+    ax.legend(fontsize=7, loc="lower left")
+    ax.set_title(f"{LABEL.get(phantom, phantom)}, noiseless", fontsize=9)
+    fig.tight_layout()
+    p = FIG / f"noiseless_convergence_{phantom}.png"
     fig.savefig(p, dpi=170, bbox_inches="tight"); plt.close(fig)
     print(f"  saved {p}")
 
@@ -270,107 +314,27 @@ def fig_phantoms():
     print(f"  saved {p}")
 
 
-def fig_band_split():
-    """What the split IS, and what it costs -- the two things Table 1 asserts.
-
-    (a) the three fidelity weights in detector frequency, so a reader can see
-    that the low channel is a narrow near-DC window and the high channel its
-    complement, both carrying the shared ramp; (b) the certified margin against
-    the low-frequency scale, which is flat until the low band takes over the
-    limiting eigenmode. Panel (b) is the measurement that replaces an
-    interpolation between two decades.
-    """
-    import stability as sd
-    u = np.asarray(sd.uar, float)
-    um = float(np.abs(u).max())
-    fig, axes = plt.subplots(1, 2, figsize=(10.0, 3.8))
-
-    ax = axes[0]
-    for W, colour, lab in ((sd.W_single2, SINGLE_C, r"single  $|u|\,\mathrm{Hann}(c)$"),
-                           (sd.W_hi2, "#d62728", r"high  $|u|\,\mathrm{Hann}_{\mathrm{hi}}$"),
-                           (sd.W_lo2, TWO_C, r"low  $|u|\,\mathrm{Hann}(c_{\mathrm{lo}})$")):
-        w = np.asarray(W, float)
-        ax.plot(u / um, w, "-", color=colour, lw=1.8, label=lab)
-    ax.fill_between(u / um, 0, np.asarray(sd.W_lo2, float), color=TWO_C, alpha=0.18)
-    ax.set_xlabel("Detector frequency $u$ (normalised)")
-    ax.set_ylabel("Fidelity weight $F^2$")
-    # Zoomed to the near-DC region: over the full band the ramp dwarfs the low
-    # channel and the split -- the entire point of the panel -- is invisible.
-    # Beyond this window the low weight is identically zero and the high weight
-    # coincides with the single-channel one, so nothing is hidden.
-    ax.set_xlim(-0.35, 0.35)
-    ax.set_ylim(0, float(np.asarray(sd.W_single2, float)[
-        np.abs(u) / um <= 0.35].max()) * 1.12)
-    ax.grid(True, alpha=0.3); ax.legend(fontsize=7, loc="upper center")
-    ax.annotate("beyond this window the low weight is 0\nand high $=$ single",
-                xy=(0.02, 0.03), xycoords="axes fraction", fontsize=6.5,
-                color="0.35")
-    ax.set_title("(a) Channel fidelity weights", fontsize=9)
-
-    ax = axes[1]
-    cache = RESULTS / "stability_curve" / "margin_vs_s.json"
-    if cache.exists():
-        d = json.loads(cache.read_text())
-        s_, m_, lo_ = (np.array(d["s"]), np.array(d["margin"]),
-                       np.array(d["lo_share"]))
-        ax.plot(s_, m_, "o-", color=TWO_C, lw=1.8, ms=4,
-                label=r"margin $\tau\lambda_{\max}(M)$")
-        ax.axhline(1.0, color=SINGLE_C, ls="--", lw=1.2,
-                   label="single-channel boundary")
-        ax2 = ax.twinx()
-        ax2.plot(s_, lo_, "s--", color="crimson", lw=1.1, ms=3, alpha=0.8,
-                 label="low-band share of limiting mode")
-        ax2.set_ylabel("Low-band share of limiting mode", color="crimson",
-                       fontsize=8)
-        ax2.tick_params(axis="y", labelcolor="crimson", labelsize=7)
-        ax2.set_ylim(-0.02, 1.02)
-        idx = np.where(lo_ > 0.5)[0]
-        if len(idx):
-            ax.axvline(s_[idx[0]], color="0.5", ls=":", lw=1.2)
-            ax.annotate(f"low band takes over\nat $s={s_[idx[0]]:g}$",
-                        xy=(s_[idx[0]], 1.0),
-                        xytext=(s_[idx[0]] + 0.4, 1.02), fontsize=7, color="0.3")
-        ax.plot([4.0], [m_[list(s_).index(4.0)]], "o", ms=12, mfc="none",
-                mec="crimson", mew=2)
-        ax.annotate("operating point", xy=(4.0, m_[list(s_).index(4.0)]),
-                    xytext=(1.6, 1.30), fontsize=7, color="crimson",
-                    arrowprops=dict(arrowstyle="->", color="crimson", lw=0.9))
-        ax.set_xlabel(r"Low-frequency step scale $s$")
-        ax.set_ylabel(r"$\tau\lambda_{\max}(M)$")
-        ax.grid(True, alpha=0.3)
-        h1, l1 = ax.get_legend_handles_labels()
-        h2, l2 = ax2.get_legend_handles_labels()
-        ax.legend(h1 + h2, l1 + l2, fontsize=7, loc="upper left")
-        ax.set_title("(b) Stability margin vs step scale", fontsize=9)
-    else:
-        ax.set_visible(False)
-        print("  band_split: run stability_curve.py first -- panel (b) skipped")
-    fig.tight_layout()
-    p = FIG / "band_split.png"
-    fig.savefig(p, dpi=170, bbox_inches="tight"); plt.close(fig)
-    print(f"  saved {p}")
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--only", nargs="+",
-                    choices=["band_split", "noise_grid", "mechanism", "phantoms"],
-                    default=["band_split", "noise_grid", "mechanism", "phantoms"])
+                    choices=["noise_grid", "mechanism", "phantoms",
+                             "noiseless_convergence"],
+                    default=["noise_grid", "mechanism", "phantoms"])
     ap.add_argument("--phantom", default="breast",
                     help="phantom for the tolerance panel")
     ap.add_argument("--itermax", type=int, default=HEADLINE_2D,
                     help="published 2D budget; must match the one the "
                          "manuscript tables are generated at")
     args = ap.parse_args()
-    if "band_split" in args.only:
-        print("band_split"); fig_band_split()
     if "noise_grid" in args.only:
         print("noise_grid"); fig_noise_grid(itermax=args.itermax)
     if "mechanism" in args.only:
         print("mechanism"); fig_mechanism(args.phantom, args.itermax)
     if "phantoms" in args.only:
         print("phantoms"); fig_phantoms()
+    if "noiseless_convergence" in args.only:
+        print("noiseless_convergence"); fig_noiseless_convergence()
 
 
 if __name__ == "__main__":

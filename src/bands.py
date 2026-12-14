@@ -42,7 +42,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import stability as sd                      # noqa: E402  geometry + filters
 import reconstruction as cm                            # noqa: E402  THE solver
-from convergence2d import PHANTOMS as _REG, MFACT  # noqa: E402
+from convergence2d import (PHANTOMS as _REG,        # noqa: E402
+                          PAPER_PHANTOMS as _PAPER, MFACT)
 from noise2d import _breast_phantom, auto_i0  # noqa: E402
 from store import RunStore                     # noqa: E402
 
@@ -115,7 +116,8 @@ def compute(cfg):
     return out
 
 
-def run_case(name, itermax, noisy, noise_seed=NOISE_SEED, force=False):
+def run_case(name, itermax, noisy, noise_seed=NOISE_SEED, force=False,
+             s=HERO_S, eps_mode="noise_per_band"):
     """One phantom, one realization; returns per-band curves for both arms.
 
     Goes through the run store, so a rerun of a realization already computed
@@ -124,24 +126,31 @@ def run_case(name, itermax, noisy, noise_seed=NOISE_SEED, force=False):
     figure's.
     """
     phantom = build(name)
-    cfg = dict(phantom=name, s=HERO_S, itermax=itermax, noisy=bool(noisy),
+    # s and eps_mode are parameters, not constants: the band-resolved error
+    # is the measurement that says WHERE the two arms differ, so it has to be
+    # computable for the controls (matched steps, flat tolerance) and not only
+    # for the published setting. Both are part of the store key, so a control
+    # lands beside the published run instead of replacing it.
+    cfg = dict(phantom=name, s=s, itermax=itermax, noisy=bool(noisy),
                solver_seed=SOLVER_SEED,
                noise_seed=noise_seed if noisy else None,
                i0=auto_i0(phantom) if noisy else None,
-               eps_mode="noise_per_band" if noisy else None,
+               eps_mode=eps_mode if noisy else None,
                eps_factor=1.1 if noisy else None,
                mfact=MFACT, solver="reconstruction.py",
                measures="per-band projection-domain relative error")
     d = RunStore("2d_band_resolved").load_or_run(
         cfg, compute, force=force,
-        label=f"{name}_{'noisy' if noisy else 'clean'}_seed{noise_seed}")
+        label=(f"{name}_{'noisy' if noisy else 'clean'}_seed{noise_seed}"
+               f"_s{s:g}" + (f"_{eps_mode}" if noisy else "")))
     return {arm: (np.asarray(d[f"iters_{arm}"]),
                   np.asarray(d[f"lo_{arm}"]),
                   np.asarray(d[f"hi_{arm}"]))
             for arm in ("single", "two")}
 
 
-def run_reps(name, itermax, noisy, reps):
+def run_reps(name, itermax, noisy, reps, s=HERO_S,
+             eps_mode="noise_per_band"):
     """`reps` independent realizations, stacked.
 
     Returns {arm: (iters, lo_stack, hi_stack)} with the stacks shaped
@@ -158,7 +167,8 @@ def run_reps(name, itermax, noisy, reps):
     for k in range(reps):
         if reps > 1:
             print(f"    realization {k + 1}/{reps} (seed {NOISE_SEED + k})")
-        d = run_case(name, itermax, noisy, noise_seed=NOISE_SEED + k)
+        d = run_case(name, itermax, noisy, noise_seed=NOISE_SEED + k,
+                     s=s, eps_mode=eps_mode)
         for arm in ("single", "two"):
             it, lo, hi = d[arm]
             its = it
@@ -266,16 +276,33 @@ def main():
                          "panel; the manuscript requires at least 20. The "
                          "noiseless panel has no realization to vary.")
     ap.add_argument("--noiseless-only", action="store_true")
+    ap.add_argument("--s", type=float, default=HERO_S,
+                    help=f"low-frequency dual step scale (default {HERO_S:g})")
+    ap.add_argument("--eps-mode", default="noise_per_band",
+                    choices=["noise", "noise_per_band", "noise_flat"],
+                    help="tolerance rule for the noisy panel. 'noise_flat' "
+                         "holds both bands to the single-channel radius, the "
+                         "control that separates the per-band rule from the "
+                         "split itself.")
     args = ap.parse_args()
 
-    names = list(_REG) if args.phantom == "all" else [args.phantom]
+    names = list(_PAPER) if args.phantom == "all" else [args.phantom]
     for name in names:
         print(f"\n### {name}")
-        res = {"noiseless": run_reps(name, args.iters, False, args.reps)}
+        res = {"noiseless": run_reps(name, args.iters, False, args.reps,
+                                     s=args.s)}
         if not args.noiseless_only:
-            res["noisy"] = run_reps(name, args.iters, True, args.reps)
-        fig_bands(name, res, args.iters, args.reps)
-        write_table(name, res, args.iters, args.reps)
+            res["noisy"] = run_reps(name, args.iters, True, args.reps,
+                                    s=args.s, eps_mode=args.eps_mode)
+        # As in noise2d.py: the published figure and table belong to the
+        # published setting, and a control must not overwrite them.
+        if args.s == HERO_S and args.eps_mode == "noise_per_band":
+            fig_bands(name, res, args.iters, args.reps)
+            write_table(name, res, args.iters, args.reps)
+        else:
+            print(f"  (s={args.s:g}, eps_mode={args.eps_mode} is a control "
+                  f"run: stored, but fig:bandresolved is left at "
+                  f"s={HERO_S:g}/noise_per_band)")
         for key in res:
             it, lo, _ = res[key]["single"]
             _, lo2, _ = res[key]["two"]

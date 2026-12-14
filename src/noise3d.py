@@ -154,6 +154,14 @@ def _suffix(eps_mode):
     return "" if eps_mode == "noise" else f"_{eps_mode}"
 
 
+def _stag(s):
+    """Keep the published step scale's filenames stable and give every control
+    its own. The step scale was missing from these names, so the s=1 control
+    silently overwrote the s=4 table and figure it was meant to be compared
+    against -- at the end of a run measured in hours."""
+    return "" if float(s) == HERO_S else f"_s{float(s):g}"
+
+
 def _itertag(itermax):
     """Keep the default budget's filenames stable, and give any other budget
     its own. A longer rerun otherwise overwrites, at the very end of a job
@@ -161,7 +169,7 @@ def _itertag(itermax):
     return "" if itermax == 600 else f"_it{itermax}"
 
 
-def write_table(runs, i0, itermax, down, eps_mode="noise"):
+def write_table(runs, i0, itermax, down, eps_mode="noise", s=HERO_S):
     cps = [c for c in CHECKPOINTS if c <= itermax]
     if itermax not in cps:
         cps.append(itermax)
@@ -207,12 +215,12 @@ def write_table(runs, i0, itermax, down, eps_mode="noise"):
               f"only that every pair had the same sign and carries no "
               f"information beyond the win rate. GPU time caps n here well "
               f"below the 2D runs, so the interval is what to read."]
-    p = TAB / f"noise_stats_3d_victre{_suffix(eps_mode)}{_itertag(itermax)}.md"
+    p = TAB / f"noise_stats_3d_victre{_suffix(eps_mode)}{_stag(s)}{_itertag(itermax)}.md"
     p.write_text("\n".join(L) + "\n")
     print(f"  saved {p}")
 
 
-def fig_bands(runs, i0, eps_mode="noise", itermax=600):
+def fig_bands(runs, i0, eps_mode="noise", itermax=600, s=HERO_S):
     S = np.vstack([r["ierrs_single"] for r in runs])
     T = np.vstack([r["ierrs_two"] for r in runs])
     it = np.arange(1, S.shape[1] + 1)
@@ -231,7 +239,7 @@ def fig_bands(runs, i0, eps_mode="noise", itermax=600):
     ax.set_title(f"3D VICTRE: median and IQR over {len(runs)} noise "
                  f"realizations", fontsize=10)
     fig.tight_layout()
-    p = FIG / f"noise_stats_3d_victre{_suffix(eps_mode)}{_itertag(itermax)}.png"
+    p = FIG / f"noise_stats_3d_victre{_suffix(eps_mode)}{_stag(s)}{_itertag(itermax)}.png"
     fig.savefig(p, dpi=150)
     plt.close(fig)
     print(f"  saved {p}")
@@ -261,11 +269,14 @@ def main():
                          "under the 3d_convergence experiment. Ignores --reps "
                          "and --i0.")
     ap.add_argument("--eps-mode", default="noise",
-                    choices=["noise", "noise_per_band"],
+                    choices=["noise", "noise_per_band", "noise_flat"],
                     help="'noise': one tolerance from the single-channel noise, "
                          "reused as eps_hi=1.0x, eps_lo=1.25x (the original). "
                          "'noise_per_band': each band's tolerance sized by the "
-                         "noise that band sees.")
+                         "noise that band sees. "
+                         "'noise_flat': the split with BOTH bands held to the "
+                         "single-channel radius -- the control that separates "
+                         "the per-band rule from the split itself.")
     args = ap.parse_args()
 
     FIG.mkdir(parents=True, exist_ok=True)
@@ -300,8 +311,8 @@ def main():
             a, b = float(sg[it - 1]), float(tw[it - 1])
             print(f"  {it:5d}  {a:.5f}  {b:.5f}   {100 * (a - b) / a:+.1f}%")
         return
-    write_table(runs, i0, args.itermax, args.down, args.eps_mode)
-    fig_bands(runs, i0, args.eps_mode, args.itermax)
+    write_table(runs, i0, args.itermax, args.down, args.eps_mode, s=args.s)
+    fig_bands(runs, i0, args.eps_mode, args.itermax, s=args.s)
 
     st = paired_stats(runs, min(args.itermax, CHECKPOINTS[-1]))
     print(f"  @{min(args.itermax, CHECKPOINTS[-1])}: two-channel better by "

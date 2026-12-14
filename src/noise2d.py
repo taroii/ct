@@ -53,7 +53,7 @@ sys.path.insert(0, str(HERE))
 
 import reconstruction as cm            # noqa: E402
 from store import RunStore          # noqa: E402
-from convergence2d import PHANTOMS, MFACT  # noqa: E402
+from convergence2d import PHANTOMS, PAPER_PHANTOMS, MFACT  # noqa: E402
 from stats import paired_stats            # noqa: E402
 
 from paths import FIG, TAB, ensure                         # noqa: E402
@@ -265,14 +265,19 @@ def main():
                          "s=1 is the matched split with no amplification, the "
                          "control that separates the split from the step-up.")
     ap.add_argument("--eps-mode", default="noise",
-                    choices=["noise", "noise_per_band"],
+                    choices=["noise", "noise_per_band", "noise_flat"],
                     help="'noise': one tolerance from the single-channel noise, "
                          "reused as eps_hi=1.0x, eps_lo=1.25x (the original). "
                          "'noise_per_band': each band's tolerance sized by the "
-                         "noise that band sees.")
+                         "noise that band sees. "
+                         "'noise_flat': the split with BOTH bands held to the "
+                         "single-channel radius -- the control that separates "
+                         "the per-band rule from the split itself.")
     args = ap.parse_args()
 
-    names = list(PHANTOMS) if args.phantom == "all" else [args.phantom]
+    # "all" is the reported set, not every registered phantom: see
+    # convergence2d.PAPER_PHANTOMS.
+    names = list(PAPER_PHANTOMS) if args.phantom == "all" else [args.phantom]
     for name in names:
         if str(args.i0).lower() == "auto":
             i0 = auto_i0(PHANTOMS[name]())
@@ -283,14 +288,18 @@ def main():
               f"i0={i0:.2e}, s={args.s:g} ##########")
         runs = run(name, args.reps, i0, args.iters, args.force,
                    args.eps_mode, s=args.s)
-        if args.s == HERO_S:
-            # The per-phantom table and band figure are written for the
-            # published setting only; a control run must not overwrite them.
+        # The per-phantom table and band figure are written for the
+        # published setting only; a control run must not overwrite them. The
+        # tolerance mode gates this as well as the step scale -- a flat-
+        # tolerance run at the hero s is still a control, and keying the guard
+        # on s alone would have let it silently replace the published outputs.
+        if args.s == HERO_S and args.eps_mode == "noise_per_band":
             write_table(name, runs, i0, args.iters, args.eps_mode)
             fig_bands(name, runs, i0, args.iters, args.eps_mode)
         else:
-            print(f"  (s={args.s:g} is a control run: stored, but the "
-                  f"per-phantom table and figure are left at s={HERO_S:g})")
+            print(f"  (s={args.s:g}, eps_mode={args.eps_mode} is a control "
+                  f"run: stored, but the per-phantom table and figure are "
+                  f"left at s={HERO_S:g}/noise_per_band)")
         zf = max(float(r["zero_frac"]) for r in runs)
         if zf > 1e-6:
             print(f"  NOTE: worst-case zero-count fraction {zf:.2e}; raise i0 "
