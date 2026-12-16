@@ -46,7 +46,7 @@ ORDER = ["breast", "head", "defrise", "jaw", "shepp_logan"]
 LABEL = {"breast": "Breast", "head": "Head", "defrise": "Defrise",
          "jaw": "Jaw", "shepp_logan": "Shepp-Logan"}
 SINGLE_C, TWO_C = "k", "#1f77b4"
-HERO_S = 4.0
+HERO_S = 6.1044
 
 
 # --------------------------------------------------------------------------
@@ -70,7 +70,7 @@ def load_noise(eps_mode="noise_per_band", itermax=HEADLINE_2D, s=HERO_S):
     configurations with the SAME realization count, so the "most realizations"
     tie-break below cannot separate them and falls back to whichever config
     hash sorts first. That silently drew the control on three of five phantoms
-    under a legend reading s=4.
+    under a legend reading s=6.1044.
     """
     # Group by the WHOLE config, not just the two fields named above. The
     # store accumulates configurations across months -- the breast phantom

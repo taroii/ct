@@ -44,7 +44,7 @@ from stats import paired_stats               # noqa: E402
 from paths import FIG, TAB                                 # noqa: E402
 
 SOLVER_SEED = 42          # fixed on purpose: only the noise realization varies
-HERO_S = 4.0
+HERO_S = 6.1044   # S*, the certified low-band scale (see stability.py)
 # Table rows only -- not part of the run key, so extending this changes no
 # result. 600 is kept so a longer run's table still reports, directly and
 # without truncation arithmetic, the budget the published 3D row uses.
@@ -74,6 +74,8 @@ def compute(cfg):
     phantom, dx_cm = load_phantom(cfg["down"])
     rc = dict(recon3d.DEFAULTS)
     rc.update(itermax=cfg["itermax"], sigma_lo_scale=cfg["s"],
+              rho=cfg.get("rho", rc["rho"]),
+              stepbalance=cfg.get("stepbalance", rc["stepbalance"]),
               seed=cfg["solver_seed"], noise_seed=cfg["noise_seed"],
               i0=cfg["i0"], eps_mode=cfg["eps_mode"],
               eps_factor=cfg["eps_factor"], npower=cfg["npower"],
@@ -157,7 +159,7 @@ def _suffix(eps_mode):
 def _stag(s):
     """Keep the published step scale's filenames stable and give every control
     its own. The step scale was missing from these names, so the s=1 control
-    silently overwrote the s=4 table and figure it was meant to be compared
+    silently overwrote the s=6.1044 table and figure it was meant to be compared
     against -- at the end of a run measured in hours."""
     return "" if float(s) == HERO_S else f"_s{float(s):g}"
 

@@ -324,6 +324,38 @@ def lam_max(applyop, n_iter=NPOWER_EIG, seed=0):
     return lam, v
 
 
+def s_star(totalnorm_single, s_hi=64.0, tol=1e-6):
+    """Largest low-band scale s certified at the single-channel step.
+
+    The solver sets tau*sigma = 1/totalnorm_single**2 (the single-channel
+    product, shared by both arms). s is certified when
+        P(s) = tau*sigma * lambda_max(Mtilde(s)) <= 1.
+    P is nondecreasing in s, so bisection on [1, s_hi] finds the boundary.
+    Power iteration is deterministic (fixed start vector), so the result is
+    reproducible. Returns (s_star, P(s_star)).
+    """
+    nusino, nuxgrad, nuygrad = compute_scalings()
+    tau_sigma = 1.0 / totalnorm_single ** 2
+
+    def product(s):
+        lam, _ = lam_max(make_Mtilde(nusino, nuxgrad, nuygrad, s))
+        return tau_sigma * lam
+
+    if product(1.0) > 1.0:
+        raise ValueError("s=1 is not certified at this step; the single "
+                         "norm is too small")
+    if product(s_hi) <= 1.0:
+        raise ValueError(f"s={s_hi} is still certified; raise s_hi")
+    lo, hi = 1.0, s_hi
+    while hi - lo > tol:
+        mid = 0.5 * (lo + hi)
+        if product(mid) <= 1.0:
+            lo = mid
+        else:
+            hi = mid
+    return lo, product(lo)
+
+
 def compute_scalings():
     # nusino = 1/||R_single|| with R_single^T R_single = X^T ramp X
     lam_s, _ = lam_max(lambda f: data_normal(f, W_single2), n_iter=NPOWER_NORM)

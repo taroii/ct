@@ -40,7 +40,7 @@ EPS_MODE = "noise_per_band"
 # single-channel radius. Separates the per-band tolerance rule from the split.
 FLAT_MODE = "noise_flat"
 STOREBAND = RESULTS / "2d_band_resolved"
-HERO_S = 4.0
+HERO_S = 6.1044
 # The control: the same two-channel split with no amplification. It isolates
 # the step-up from the split, because s=1 and s=4 solve the identical problem
 # and differ only in the trajectory.

@@ -21,7 +21,7 @@ DEFAULTS = dict(
     beta=5.0, rho=1.75, eps=0.001, l1f=1.0, stepbalance=100.0,
     nuxfact=0.5, nuyfact=0.5, nuzfact=0.5, tv_cap=1.0,
     cutoffparm=4.0, cutoffparm_lo=8.0,
-    sigma_lo_scale=4.0, eps_hi_ratio=1.0, eps_lo_ratio=1.25,
+    sigma_lo_scale=6.1044, eps_hi_ratio=1.0, eps_lo_ratio=1.25,
     itermax=300, npower=100, cvg_slack=1e-3,
     # Power-iteration inits. Left unseeded, every run drew different start
     # vectors, converged to slightly different operator norms, and therefore ran
@@ -348,84 +348,18 @@ def single_norm(shape, A, At, R_single, nusino, nux, nuy, nuz, cfg):
     return 0.5 * (mag1 + mag2)
 
 
-def certified_norm_two(shape, A, At, R_data_sq, nusino, nux, nuy, nuz, cfg):
-    """sqrt(lambda_max(Mtilde)) for the sig_hi-factored weighted normal operator
-        Mtilde = nusino^2 A^T (F_hi^2 + r_lo F_lo^2) A
-                 + nux^2 dx^Tdx + nuy^2 dy^Tdy + nuz^2 dz^Tdz + l1^2 I,
-    with r_lo = sigma_lo_scale. Symmetric power iteration (Rayleigh quotient);
-    the band filters enter squared (via R_data_sq), i.e. the true X^T R^2 X."""
-    r_lo = cfg["sigma_lo_scale"]
-    l1sq = cfg["l1f"] ** 2
-    nus2, nux2, nuy2, nuz2 = nusino**2, nux**2, nuy**2, nuz**2
-    v = _rng(cfg, "certified_norm_two").standard_normal(shape, dtype=np.float32)
-    v /= sqrt((v * v).sum()) + 1e-12
-    # Run to a tolerance rather than a fixed count. This estimate is what the
-    # certificate rests on, and the Rayleigh quotient converges from BELOW --
-    # it underestimates lambda_max, which is the unsafe direction: too few
-    # iterations and tau*lambda_max(M) silently exceeds 1. Since lambda = norm^2,
-    # a relative error d in the returned norm is 2d in lambda, so the tolerance
-    # has to be comfortably tighter than cvg_slack/2 for the margin to hold.
-    # CAUTION: this tolerance is on the per-iteration CHANGE, which is not the
-    # error. Power iteration converges linearly at rate (lam2/lam1)^k, so with a
-    # small spectral gap the increment can look tiny while the estimate is still
-    # far off -- measured here at 1e-5 increment but 0.3% disagreement between
-    # seeds. The tolerance is therefore set tight and acts as a plateau guard,
-    # not as a convergence proof. The authoritative check is the seed-spread
-    # diagnostic in check_power_convergence.py; use it to pick npower per
-    # geometry, and treat that npower as the real setting.
-    tol = cfg.get("npower_tol", 1e-7)
-    nmax = max(int(cfg["npower"]), 40)
-    lam = lam_prev = 0.0
-    rel = float("inf")            # tracked INSIDE the loop: a run that exhausts
-    it = 0                        # nmax must report its last real change, not 0
-    converged = False
-    for it in range(1, nmax + 1):
-        Mv = nus2 * At(R_data_sq(A(v), r_lo))
-        Mv = Mv + nux2 * mdivx(gradx(v)) + nuy2 * mdivy(grady(v)) \
-            + nuz2 * mdivz(gradz(v)) + l1sq * v
-        lam = float((v * Mv).sum())
-        nv = sqrt((Mv * Mv).sum()) + 1e-12
-        v = (Mv / nv).astype(np.float32)
-        if lam > 0:
-            rel = abs(lam - lam_prev) / lam
-        lam_prev = lam
-        if it > 10 and rel < tol:
-            converged = True
-            break
-    slack = cfg.get("cvg_slack", 1e-3)
-    print(f"[two] power iteration: {it} its, lam={lam:.6f}, rel. change={rel:.2e} "
-          f"(tol {tol:.1e}, {'converged' if converged else 'ran to cap'})")
-    # lambda enters the certificate directly, and a relative error d in lambda
-    # eats d of the cvg_slack safety margin. Rayleigh quotients converge from
-    # below, so an unconverged estimate UNDERstates lambda_max -- the unsafe
-    # direction, since tau is then set too large.
-    #
-    # Key on `rel`, NOT on whether the early exit fired. Running to the cap with
-    # a tiny per-iteration change is fine (it plateaued); it is a LARGE change
-    # that is dangerous. Keying on the flag made this warn spuriously whenever a
-    # caller disabled the early exit by passing npower_tol=0.
-    if rel > slack / 2:
-        print(f"  WARNING: lambda_max uncertain to {rel:.2e} against "
-              f"cvg_slack={slack:.1e}. tau*lambda_max(M)<1 may not actually "
-              f"hold -- power iteration underestimates lambda_max, so tau is "
-              f"set too large. Raise npower (cap is {nmax}) or cvg_slack.")
-    return sqrt(max(lam, 0.0))
-
-
-# --------------------------------------------------------------------------
-# CP solvers
-# --------------------------------------------------------------------------
 def _tv_prox(yg, grad_xbar, sig, cap):
     p = yg + sig * grad_xbar
     return cap * p / maximum(np.abs(p), cap)
 
 
 def solve_single(phantom, A, At, R_single, norms, cfg, sinodata=None,
-                 snapshot_iters=None):
+                 snapshot_iters=None, norm=None):
     nusino, nux, nuy, nuz = norms
     nrays = cfg["_nrays"]
-    print("\n[single] joint operator norm...")
-    norm = single_norm(phantom.shape, A, At, R_single, nusino, nux, nuy, nuz, cfg)
+    if norm is None:
+        print("\n[single] joint operator norm...")
+        norm = single_norm(phantom.shape, A, At, R_single, nusino, nux, nuy, nuz, cfg)
     sig = cfg["stepbalance"] / norm
     tau = 1.0 / (norm * cfg["stepbalance"] * (1.0 + cfg["cvg_slack"]))
     print(f"[single] ||K||={norm:.4f}  sig={sig:.5f}  tau={tau:.6f}  "
@@ -438,18 +372,24 @@ def solve_single(phantom, A, At, R_single, norms, cfg, sinodata=None,
 
 
 def solve_two(phantom, A, At, R_hi, R_lo, R_data_sq, norms, cfg,
-              sinodata=None, snapshot_iters=None):
+              sinodata=None, snapshot_iters=None, norm=None):
+    """Two-channel solve on the single-channel step.
+
+    tau and sig_hi are the single-channel values (passed in as `norm`, the
+    single-channel operator norm), so the only change between the arms is the
+    low-band dual step sig_lo = sigma_lo_scale * sig_hi. This is the rule the
+    2D solver uses (reconstruction.py); the two-channel norm is not used to set
+    the step, so the arms are compared on the same tau and sig_hi.
+    """
     nusino, nux, nuy, nuz = norms
     nrays = cfg["_nrays"]
-    print("\n[two] certified weighted normal-operator norm...")
-    normw = certified_norm_two(phantom.shape, A, At, R_data_sq,
-                               nusino, nux, nuy, nuz, cfg)
-    sig_hi = cfg["stepbalance"] / normw
+    if norm is None:
+        raise ValueError("solve_two needs the single-channel norm")
+    sig_hi = cfg["stepbalance"] / norm
     sig_lo = cfg["sigma_lo_scale"] * sig_hi
-    tau = 1.0 / (normw * cfg["stepbalance"] * (1.0 + cfg["cvg_slack"]))
-    cp = tau * sig_hi * normw ** 2
-    print(f"[two] sqrt(lam_max(M))={normw:.4f}  sig_hi={sig_hi:.5f}  "
-          f"sig_lo={sig_lo:.5f}  tau={tau:.6f}  tau*lam_max(M)={cp:.4f}")
+    tau = 1.0 / (norm * cfg["stepbalance"] * (1.0 + cfg["cvg_slack"]))
+    print(f"[two] ||K_single||={norm:.4f}  sig_hi={sig_hi:.5f}  "
+          f"sig_lo={sig_lo:.5f}  tau={tau:.6f} (shared with single)")
     epssc_hi = cfg["eps_hi_ratio"] * cfg["eps"] * sqrt(nrays)
     epssc_lo = cfg["eps_lo_ratio"] * cfg["eps"] * sqrt(nrays)
     truesino = A(phantom) if sinodata is None else sinodata
@@ -625,8 +565,13 @@ def reconstruct(phantom, dx_cm, cfg=None, geom=None, snapshot_iters=None):
     else:
         sinodata = clean
 
+    # One single-channel norm, shared by both arms (the two-channel step is
+    # the single-channel step; see solve_two).
+    norm_single = single_norm(phantom.shape, A, At, R_single, *norms, cfg)
     single = solve_single(phantom, A, At, R_single, norms, cfg,
-                          sinodata=sinodata, snapshot_iters=snapshot_iters)
+                          sinodata=sinodata, snapshot_iters=snapshot_iters,
+                          norm=norm_single)
     two = solve_two(phantom, A, At, R_hi, R_lo, R_data_sq, norms, cfg,
-                    sinodata=sinodata, snapshot_iters=snapshot_iters)
+                    sinodata=sinodata, snapshot_iters=snapshot_iters,
+                    norm=norm_single)
     return dict(single=single, two=two, info=info, noise=noise_info)

@@ -55,7 +55,7 @@ NOISE_SEED = 1000
 EPS_MODE = "noise_per_band"
 # Mirrors noise2d.HERO_S. Duplicated rather than imported because the
 # cache-only figures must not need numba just to pick runs out of the store.
-HERO_S = 4.0
+HERO_S = 6.1044
 
 
 def stored_trace(phantom, noise_seed, itermax, eps_mode, s):
@@ -266,7 +266,7 @@ def fig_oracle(names, noise_seed, eps_mode, itermax):
         print("  oracle: nothing to draw"); return
     fig, axes = plt.subplots(len(rows), 5, figsize=(11.0, 2.22 * len(rows)))
     axes = np.atleast_2d(axes)
-    heads = ["Ground truth", "Single-channel", "Two-channel ($s=4$)",
+    heads = ["Ground truth", "Single-channel", "Two-channel ($s=6.1044$)",
              "Error, single-channel", "Error, two-channel"]
     for i, (name, d, ks, kt) in enumerate(rows):
         gt = d["gt"]
@@ -308,7 +308,7 @@ def fig_gallery(names, noise_seed, eps_mode, itermax):
     rows = len(data)
     fig, axes = plt.subplots(rows, 5, figsize=(11.0, 2.22 * rows))
     axes = np.atleast_2d(axes)
-    heads = ["Ground truth", "Single-channel", "Two-channel ($s=4$)",
+    heads = ["Ground truth", "Single-channel", "Two-channel ($s=6.1044$)",
              "Error, single-channel", "Error, two-channel"]
     for i, (name, d) in enumerate(data):
         gt, rs, rt = d["gt"], d["single"], d["two"]
@@ -382,7 +382,7 @@ def fig_regimes(name, noise_seed, regimes):
 
     fig, axes = plt.subplots(len(rows), 5, figsize=(11.0, 2.32 * len(rows)))
     axes = np.atleast_2d(axes)
-    heads = ["Ground truth", "Single-channel", "Two-channel ($s=4$)",
+    heads = ["Ground truth", "Single-channel", "Two-channel ($s=6.1044$)",
              "Error, single-channel", "Error, two-channel"]
     nreps = set()
     for i, (mode, itermax, d) in enumerate(rows):
@@ -561,7 +561,7 @@ def fig_ladder(name, noise_seed, eps_mode, itermax):
     vmax = float(np.percentile(gt, 99.5))
     fig, axes = plt.subplots(2, len(its) + 1, figsize=(2.0 * (len(its) + 1), 4.6))
     for r, arm, lab in ((0, "single", "Single-channel"),
-                        (1, "two", "Two-channel ($s=4$)")):
+                        (1, "two", "Two-channel ($s=6.1044$)")):
         for c, it in enumerate(its):
             a = img[(arm, it)]
             ax = axes[r, c]

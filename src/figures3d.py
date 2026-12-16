@@ -181,7 +181,7 @@ def main():
                     choices=["noise", "noise_per_band"])
     ap.add_argument("--from-npz", default=None,
                     help="restyle the figure from a saved .npz; no GPU needed")
-    ap.add_argument("--s", type=float, default=4.0,
+    ap.add_argument("--s", type=float, default=6.1044,
                     help="only used by --from-npz for a .npz saved before "
                          "s was recorded in it")
     args = ap.parse_args()

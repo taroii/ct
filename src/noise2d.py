@@ -59,7 +59,7 @@ from stats import paired_stats            # noqa: E402
 from paths import FIG, TAB, ensure                         # noqa: E402
 ensure()
 
-HERO_S = 4.0                    # the certified setting
+HERO_S = 6.1044                 # S*, the certified setting
 SOLVER_SEED = 42                # held FIXED across realizations, by design
 CHECKPOINTS = [10, 50, 100, 200, 500]
 # Per-band calibration constants; hashed into the run key so a change to either
@@ -217,7 +217,7 @@ def fig_bands(name, runs, i0, itermax, eps_mode="noise"):
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
 
     ax = axes[0]
-    for M, c, lab in ((S, "k", "single-channel"), (T, "#1f77b4", "two-channel s=4")):
+    for M, c, lab in ((S, "k", "single-channel"), (T, "#1f77b4", "two-channel s=6.1044")):
         med = np.median(M, axis=0)
         ax.semilogy(it, med, "-", color=c, lw=1.8, label=f"{lab} (median)")
         # Interquartile band, not mean +/- sd: RMSE trajectories are skewed and

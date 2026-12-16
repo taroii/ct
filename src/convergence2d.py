@@ -5,12 +5,12 @@ the real DTV/PDHG solver (compare_methods_multiresolution) single-channel vs
 two-channel at sigma_lo_scale in {1, 4, 8}:
 
     s=1  plain two-channel (no LF emphasis)      ~ ties single-channel
-    s=4  certified         (tau*lambda_max(M) ~ 1.0001, same step budget)
+    s=6.1044  certified    (tau*lambda_max(M) = 1.000000, same step budget)
     s=8  uncertified       (tau*lambda_max(M) ~ 1.18)
 
 Outputs (experiments/figs, experiments/tables):
     {phantom}_convergence.png   image RMSE vs iteration, all curves
-    {phantom}_iter_ladder.png   single vs two(s=4) reconstructions at iters
+    {phantom}_iter_ladder.png   single vs two(s=6.1044) reconstructions at iters
     {phantom}_error_ladder.png  |recon - truth| for the same
     {phantom}_rmse.md           RMSE + % reduction table
 
@@ -38,8 +38,8 @@ from paths import FIG, TAB, ensure                         # noqa: E402
 ensure()
 
 MFACT = 2
-SCALES = [1.0, 4.0, 8.0]
-HERO_S = 4.0                       # the certified setting shown in the ladders
+HERO_S = 6.1044                    # S*, the certified setting shown in the ladders
+SCALES = [1.0, HERO_S, 8.0]
 SNAP_ITERS = [10, 50, 100, 200, 500]
 REPORT_ITERS = [10, 20, 50, 100, 200, 300, 500]
 ITERMAX = 500
@@ -141,7 +141,7 @@ def fig_convergence(name, res):
     fig, ax = plt.subplots(figsize=(6.4, 4.4))
     ax.semilogy(it, single, "k-", lw=2.0, label="single-channel")
     for s in SCALES:
-        tag = {1.0: "two-channel  s=1", 4.0: "two-channel  s=4 (certified)",
+        tag = {1.0: "two-channel  s=1", HERO_S: "two-channel  s=6.1044 (certified)",
                8.0: "two-channel  s=8 (uncertified)"}[s]
         ax.semilogy(it, np.asarray(res[s]["ierrs_two"]), "-",
                     color=SCALE_COLOR[s], lw=1.8, label=tag)
@@ -173,7 +173,7 @@ def fig_iter_ladder(name, res):
         axes[r, 0].imshow(phi.T, cmap="gray", vmin=0, vmax=VMAX, origin="lower")
     axes[0, 0].set_title("ground truth", fontsize=10)
     axes[0, 0].set_ylabel("single", fontsize=11)
-    axes[1, 0].set_ylabel(f"two-channel s={HERO_S:.0f}", fontsize=11)
+    axes[1, 0].set_ylabel(f"two-channel s={HERO_S:g}", fontsize=11)
     for i, itr in enumerate(SNAP_ITERS):
         c = i + 1
         s_im, t_im = snaps_s[itr], snaps_t[itr]
@@ -197,7 +197,7 @@ def fig_error_ladder(name, res, err_range=0.5):
     for ax in axes.flat:
         _strip(ax)
     axes[0, 0].set_ylabel("|single - truth|", fontsize=11)
-    axes[1, 0].set_ylabel(f"|two s={HERO_S:.0f} - truth|", fontsize=11)
+    axes[1, 0].set_ylabel(f"|two s={HERO_S:g} - truth|", fontsize=11)
     for i, itr in enumerate(SNAP_ITERS):
         axes[0, i].imshow(np.abs(snaps_s[itr] - phi).T, cmap="gray",
                           vmin=0, vmax=err_range, origin="lower")

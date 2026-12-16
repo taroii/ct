@@ -83,6 +83,35 @@ def run(rho, sb, s, itermax):
     return si, tw, gt
 
 
+def run_noisy(rho, sb, s, noise_seed, itermax=BUDGET_LONG):
+    """Both arms on one Poisson realization at one optimizer setting, with the
+    paper's noisy configuration: auto i0 and per-band tolerances. Cached."""
+    from noise2d import auto_i0, EPS_CAL_DRAWS, EPS_CAL_K, SOLVER_SEED
+    OUT.mkdir(parents=True, exist_ok=True)
+    key = f"noisy_rho{rho:g}_sb{sb:g}_s{s:g}_seed{noise_seed}_it{itermax}"
+    p = OUT / (key + ".npz")
+    if p.exists():
+        with np.load(p) as d:
+            return np.asarray(d["ierrs_single"]), np.asarray(d["ierrs_two"])
+    cm.cutoffparm, cm.cutoffparm_lo = 4.0, 8.0
+    cm.eps = cm.eps_hi = 0.001
+    cm.eps_lo = 1.25 * 0.001
+    cm.rho = float(rho)
+    cm.stepbalance = float(sb)
+    cm.sigma_lo_scale = float(s)
+    phantom = PHANTOMS["breast"]()
+    i0 = auto_i0(phantom)
+    r = cm.run_reconstruction_for_mfact(
+        MFACT, phantom_override=phantom, seed=SOLVER_SEED,
+        itermax_override=itermax, i0=i0, noise_seed=noise_seed,
+        eps_mode="noise_per_band", eps_factor=1.1,
+        eps_cal_draws=EPS_CAL_DRAWS, eps_cal_k=EPS_CAL_K)
+    si = np.asarray(r["ierrs_single"], float)
+    tw = np.asarray(r["ierrs_two"], float)
+    np.savez_compressed(p, ierrs_single=si, ierrs_two=tw)
+    return si, tw
+
+
 def margin_at(s):
     """The certified margin tau*lambda_max(M) at s, from the stability curve.
     None when the curve does not cover s."""
@@ -171,11 +200,107 @@ def report(rows1, rows2, fin):
     print(f"saved {p}")
 
 
+def interior_sweep():
+    """Extend the grids until the best values are interior.
+
+    Single-channel's best sat at the edge of rho (1.9) and near the balance
+    grid's lower interior. Two-channel's best sat at a balance of 10 and an rho
+    of 1.25. This fills those neighbourhoods with finer steps and reports
+    where the optimum lands. Noiseless, s=4 for the two-channel grid; the s
+    sweep then runs at the best (rho, balance) pair.
+    """
+    single_rhos = [1.9, 1.95, 1.99]
+    single_sbs = [3.0, 5.0, 10.0, 20.0, 30.0]
+    two_rhos = [1.1, 1.25, 1.4, 1.6, 1.75, 1.9]
+    two_sbs = [5.0, 10.0, 20.0]
+    rows = []
+    for rho in sorted(set(single_rhos + two_rhos)):
+        for sb in sorted(set(single_sbs + two_sbs)):
+            if (rho in single_rhos and sb in single_sbs) or \
+               (rho in two_rhos and sb in two_sbs):
+                si, tw, _ = run(rho, sb, DEFAULT["s"], BUDGET_SHORT)
+                rows.append(dict(rho=rho, sb=sb, s=DEFAULT["s"],
+                                 single=float(si[-1]), two=float(tw[-1])))
+                print(f"  s4 rho={rho:<5g} sb={sb:<5g} single {si[-1]:.5f}  "
+                      f"two {tw[-1]:.5f}")
+    best_single = min(rows, key=lambda r: r["single"])
+    best_two = min(rows, key=lambda r: r["two"])
+    # s sweep at the best two-channel pair, certified values only.
+    s_rows = []
+    for s in [2.0, 3.0, 4.0, 5.0]:
+        m = margin_at(s)
+        si, tw, _ = run(best_two["rho"], best_two["sb"], s, BUDGET_SHORT)
+        s_rows.append(dict(rho=best_two["rho"], sb=best_two["sb"], s=s,
+                           single=float(si[-1]), two=float(tw[-1]), margin=m))
+        print(f"  s5 rho={best_two['rho']:g} sb={best_two['sb']:g} s={s:g} "
+              f"two {tw[-1]:.5f} margin {m}")
+    return rows, s_rows, best_single, best_two
+
+
+def noisy_test(best_single, best_two):
+    """Default, tuned-single and tuned-two settings on three noise seeds."""
+    configs = {
+        "default": (DEFAULT["rho"], DEFAULT["stepbalance"], DEFAULT["s"]),
+        "tuned single": (best_single["rho"], best_single["sb"], DEFAULT["s"]),
+        "tuned two (s=4)": (best_two["rho"], best_two["sb"], DEFAULT["s"]),
+    }
+    seeds = [1000, 1001, 1002]
+    out = {}
+    for name, (rho, sb, s) in configs.items():
+        for seed in seeds:
+            si, tw = run_noisy(rho, sb, s, seed)
+            out[(name, seed)] = dict(single=si, two=tw, rho=rho, sb=sb, s=s)
+            print(f"  noisy {name:16s} seed {seed}: single best "
+                  f"{si.min():.4f}@{si.argmin()+1}, final {si[-1]:.4f}; "
+                  f"two best {tw.min():.4f}@{tw.argmin()+1}, final {tw[-1]:.4f}")
+    return out
+
+
+def report_tuning(rows, s_rows, best_single, best_two, noisy):
+    ensure()
+    L = ["# Noiseless breast: tuning, and the noisy test with tuned settings\n",
+         "Tuning grid extended to place the optima in the interior. Two-channel "
+         "rows are at s=4 except the s sweep. Noisy rows use three noise seeds; "
+         "that is a diagnostic count, not a manuscript count (>=20 required).\n",
+         "## Noiseless, iteration 500\n", "| rho | balance | single | two |",
+         "|---|---|---|---|"]
+    for r in sorted(rows, key=lambda r: (r["rho"], r["sb"])):
+        L.append(f"| {r['rho']:g} | {r['sb']:g} | {r['single']:.5f} | {r['two']:.5f} |")
+    L += ["", f"Best single: rho {best_single['rho']:g}, balance "
+              f"{best_single['sb']:g} ({best_single['single']:.5f}). "
+              f"Best two at s=4: rho {best_two['rho']:g}, balance "
+              f"{best_two['sb']:g} ({best_two['two']:.5f}).", "",
+          "## Two-channel s sweep at the best pair\n",
+          "| s | two | certified margin |", "|---|---|---|"]
+    for r in s_rows:
+        m = "--" if r["margin"] is None else f"{r['margin']:.4f}"
+        L.append(f"| {r['s']:g} | {r['two']:.5f} | {m} |")
+    L += ["", "## Noisy, three seeds, iteration 2000\n",
+          "| config | seed | single best @ it | single final | two best @ it | two final |",
+          "|---|---|---|---|---|---|"]
+    for (name, seed), v in sorted(noisy.items()):
+        L.append(f"| {name} | {seed} | {v['single'].min():.4f} @ "
+                 f"{v['single'].argmin()+1} | {v['single'][-1]:.4f} | "
+                 f"{v['two'].min():.4f} @ {v['two'].argmin()+1} | "
+                 f"{v['two'][-1]:.4f} |")
+    p = TAB / "tuning_breast.md"
+    p.write_text("\n".join(L) + "\n")
+    print(f"saved {p}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--stage", type=int, choices=[1, 2, 3], default=None)
+    ap.add_argument("--tuning", action="store_true",
+                    help="extend the grids to interior optima, then run the "
+                         "noisy test on three seeds")
     args = ap.parse_args()
+    if args.tuning:
+        rows, s_rows, bs, bt = interior_sweep()
+        noisy = noisy_test(bs, bt)
+        report_tuning(rows, s_rows, bs, bt, noisy)
+        return
     rows1 = stage1()
     if args.stage == 1:
         return

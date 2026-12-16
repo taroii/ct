@@ -53,7 +53,7 @@ eps_lo = 1.25*eps
 # Two-channel preconditioner: the LF dual receives a sigma_lo_scale-times
 # larger step than the HF/TV/L1 duals. The paper-config value 4.0 is the
 # scaling that produced the abstract's reported iter-500 RMSE numbers.
-sigma_lo_scale = 4.0
+sigma_lo_scale = 6.1044
 
 # Resolution-specific alpha/beta (from DTVminHan.py comments)
 # 128: alpha=1.95, beta=10
@@ -830,11 +830,16 @@ def run_reconstruction_for_mfact(mfact, snapshot_iters=None,
         if mag2 > 0:
             xim /= mag2
 
+    # Both arms share the single-channel primal step and high-band dual step,
+    # so the two-channel iteration is certified at exactly the single-channel
+    # boundary and s is the only thing that moves the low band. The two-channel
+    # power iteration above is kept so the random stream is unchanged; its norm
+    # is no longer used, because it was computed at unit low-band weight and
+    # gave tau*sigma_hi*lambda_max(M(s)) = 1.077 at s=4.
     totalnorm_two = (mag1 + mag2)*0.5
-    sig_two = stepbalance/totalnorm_two
-    tau_two = 1./(totalnorm_two*stepbalance)
-    sig_hi = sig_two
-    sig_lo = sigma_lo_scale*sig_two
+    tau_two = tau_single
+    sig_hi = sig_single
+    sig_lo = sigma_lo_scale*sig_hi
 
     epssc_hi = eps_hi*sqrt(nrays)
     epssc_lo = eps_lo*sqrt(nrays)
@@ -915,18 +920,18 @@ def run_reconstruction_for_mfact(mfact, snapshot_iters=None,
 
         tgx = gradx(xbarim)
         tgx *= nuxgrad
-        ptilx = ygradx + sig_two*tgx
+        ptilx = ygradx + sig_hi*tgx
         ptilmag = maximum(sqrt(ptilx**2), (2.-alpha))
         ygradx = (2.-alpha)*ptilx/ptilmag
 
         tgy = grady(xbarim)
         tgy *= nuygrad
-        ptily = ygrady + sig_two*tgy
+        ptily = ygrady + sig_hi*tgy
         ptilmag = maximum(sqrt(ptily**2), (alpha))
         ygrady = alpha*ptily/ptilmag
 
         tl1 = l1f*xbarim
-        ptil1 = yim + sig_two*tl1
+        ptil1 = yim + sig_hi*tl1
         ptilmag = maximum(sqrt(ptil1**2), (beta))
         yim = beta*ptil1/maximum(ptilmag, 1.e-10)
 

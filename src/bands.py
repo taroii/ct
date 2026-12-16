@@ -50,7 +50,7 @@ from store import RunStore                     # noqa: E402
 from paths import FIG, TAB, ensure                         # noqa: E402
 ensure()
 
-HERO_S = 4.0
+HERO_S = 6.1044
 SOLVER_SEED = 42
 NOISE_SEED = 1000
 

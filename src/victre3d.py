@@ -145,7 +145,7 @@ def main():
                          "or set VICTRE_PHANTOM)")
     ap.add_argument("--down", type=int, default=4)
     ap.add_argument("--itermax", type=int, default=150)
-    ap.add_argument("--slo", type=float, default=4.0)
+    ap.add_argument("--slo", type=float, default=6.1044)
     ap.add_argument("--vmax", type=float, default=0.0,
                     help="display window max; 0 = auto from reconstructions")
     ap.add_argument("--seed", type=int, default=42,
