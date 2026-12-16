@@ -208,7 +208,9 @@ def refine(regime, seeds, table):
 
 
 RHO_STEP = 0.25           # rho neighbourhood half-width when extending
-RHO_LIMIT = (0.1, 1.95)   # He-Yuan relaxation kept inside (0, 2)
+RHO_LIMIT = (0.5, 1.95)   # He-Yuan relaxation kept in a useful range
+BALANCE_CAP = 300.0      # extension never goes past this balance; beyond it
+                         # the single-channel RMSE is flat (tau -> 0 asymptote)
 BAL_FACTORS = (0.7, 1.0, 1.4)
 MAX_ROUNDS = 10
 
@@ -236,7 +238,7 @@ def extend(regime, seeds, allpts):
             lo, hi = RHO_LIMIT
             rho_nb = sorted({min(hi, max(lo, round(rho0 + d, 4)))
                              for d in (-RHO_STEP, 0.0, RHO_STEP)})
-            sb_nb = [sb0 * f for f in BAL_FACTORS]
+            sb_nb = [sb0 * f for f in BAL_FACTORS if sb0 * f <= BALANCE_CAP]
             added = 0
             for rho, sb in itertools.product(rho_nb, sb_nb):
                 if (rho, sb) in pts:
